@@ -89,6 +89,10 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
 .pill.ok{background:#e3f2e5;color:var(--green);font-weight:700}
 .pill.one{background:#fff3e0;color:var(--orange)}
 .pill.dis{background:#fdeaea;color:var(--red)}
+.emerg{padding:10px 14px;border-top:1px solid #eef0f5;color:#444}
+.emerg:first-of-type{border-top:0}
+.emerg .topic{font-weight:700;color:#555}
+.emerg .chk{font-size:13px}
 .story{padding:10px 14px;border-top:1px solid #eef0f5}
 .story:first-of-type{border-top:0}
 .story .lead{font-weight:600}
@@ -110,6 +114,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
   <nav id="tabs">
     <button data-v="stories" class="on">Multi-outlet stories</button>
     <button data-v="signal">Signal by mode</button>
+    <button data-v="emerging">Emerging signals</button>
     <button data-v="noise">Noise sources</button>
     <button data-v="prop">Propaganda sources</button>
     <button data-v="all">All sources</button>
@@ -646,6 +651,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "Newsmax (web)",
+  "xfeed": "N:site:newsmax.com",
   "est": false,
   "group": "mainstream",
   "snr": -1.12,
@@ -821,6 +827,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "The Free Press",
+  "xfeed": "N:site:thefp.com",
   "est": false,
   "group": "independent",
   "snr": -1.18,
@@ -961,6 +968,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "MeidasTouch News",
+  "xfeed": "N:site:meidasnews.com",
   "est": false,
   "group": "independent",
   "snr": -1.81,
@@ -1171,6 +1179,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "Washington Examiner",
+  "xfeed": "N:site:washingtonexaminer.com",
   "est": false,
   "group": "mainstream",
   "snr": -0.33,
@@ -1206,6 +1215,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "Washington Times",
+  "xfeed": "N:site:washingtontimes.com",
   "est": false,
   "group": "mainstream",
   "snr": -1.35,
@@ -1276,6 +1286,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "The Young Turks",
+  "xfeed": "https://www.youtube.com/feeds/videos.xml?channel_id=UC1yBKRuGpC1tSM73A0ZjYjQ",
   "est": false,
   "group": "independent",
   "snr": -1.4,
@@ -1381,6 +1392,7 @@ th{background:var(--navy);color:#fff;position:sticky;top:0}
  },
  {
   "name": "Washington Free Beacon",
+  "xfeed": "N:site:freebeacon.com",
   "est": false,
   "group": "independent",
   "snr": -2.06,
@@ -1652,10 +1664,91 @@ async function refresh(){
     const fresh = Object.assign({}, DATA.fresh||{}); for (const k of Object.keys(got)) fresh[k]=now;
     DATA = { at: now, items, fresh, live:true, ok, total: live.length };
     try { localStorage.setItem("wbsf-cache", JSON.stringify(DATA)); } catch(e) {}
-    runFusion(); learn();
+    runFusion(); learn(); emergingRecord();
   } else { DATA.failed = true; }
   btn.disabled=false; btn.textContent="↻ Refresh";
   render();
+}
+
+// ---- Emerging signals: the filter monitors the filtered-out sources for you ----
+// It pulls their headlines only when this tab is opened, groups them with the signal headlines,
+// and flags stories raised by filtered sources with opposite biases that no signal source carries yet.
+// It never links to the filtered sources' content: each flag links to a search of signal sources instead.
+const XFEED = s => s.xfeed || (s.cls!=="signal" ? s.feed : null);
+const XSRC = SOURCES.filter(s=>s.cls!=="signal" && XFEED(s));
+const XWIN = 72*36e5;                       // stories from the last 72 hours
+let XDATA = { at:null, items:{} }, XBUSY = false;
+try { const c = JSON.parse(localStorage.getItem("wbsf-xcache")||"null"); if (c && c.at) XDATA = c; } catch(e) {}
+let XREC = { seen:{}, tally:{} };
+try { const r = JSON.parse(localStorage.getItem("wbsf-xrec")||"null"); if (r && r.seen && r.tally) XREC = r; } catch(e) {}
+async function refreshX(){
+  if (XBUSY || SANDBOXED) return; XBUSY = true; render();
+  const got = {}, jobs = [];
+  for (const s of XSRC){ jobs.push(fetchFeed(Object.assign({}, s, {feed:XFEED(s)})).then(it=>{ if (it) got[s.name]=it; })); if (XFEED(s).startsWith("N:")) await sleep(1200); }
+  await Promise.all(jobs);
+  if (Object.keys(got).length){ XDATA = { at: Date.now(), items: Object.assign({}, XDATA.items, got), ok: Object.keys(got).length };
+    try { localStorage.setItem("wbsf-xcache", JSON.stringify(XDATA)); } catch(e) {} }
+  XBUSY = false; emergingRecord(); render();
+}
+function emergingClusters(){
+  const now = Date.now(), items = [];
+  for (const s of SOURCES){
+    const its = s.cls==="signal" ? (s.feed ? DATA.items[s.name] : null) : XDATA.items[s.name];
+    for (const i of (its||[])) if (i.d && now-i.d < XWIN && !ROUNDUP.test(i.t)) items.push({s,i});
+  }
+  return fuse(items).map(st=>{
+    const sig = st.all.filter(x=>x.s.cls==="signal"), ext = st.all.filter(x=>x.s.cls!=="signal");
+    const L = [...new Set(ext.filter(x=>x.s.B<=-6).map(x=>x.s.name))], Rr = [...new Set(ext.filter(x=>x.s.B>=6).map(x=>x.s.name))];
+    const first = a => a.reduce((m,x)=>Math.min(m,x.i.d||now), now);
+    return { st, sig, ext, L, R:Rr, opposite: L.length>0 && Rr.length>0, tExt: first(ext), tSig: first(sig) };
+  });
+}
+function topicOf(c){
+  const cnt = new Map(); for (const x of c.st.all) for (const w of toks(x.i.t)) cnt.set(w,(cnt.get(w)||0)+1);
+  return [...cnt.entries()].filter(([w,n])=>n>=2).sort((a,b)=>b[1]-a[1]||b[0].length-a[0].length).slice(0,4)
+    .map(([w])=>w.startsWith("_") ? w.slice(1).toUpperCase() : w);
+}
+function checkLink(words){
+  const sites = SOURCES.filter(s=>s.cls==="signal" && s.snr>=2 && /^https:\/\/www\./.test(s.home)).map(s=>"site:"+new URL(s.home).hostname.replace(/^www\./,"")).slice(0,8);
+  return "https://news.google.com/search?q="+encodeURIComponent(words.join(" ")+" ("+sites.join(" OR ")+")");
+}
+function emergingRecord(){             // how often each filtered source's stories are later carried by a signal source
+  if (!XDATA.at || !DATA.live) return;
+  const now = Date.now();
+  for (const c of emergingClusters()) for (const x of c.ext){
+    const k = x.i.l, e = XREC.seen[k] || (XREC.seen[k] = { s:x.s.name, t:x.i.d||now, v:null });
+    if (e.v!==null) continue;
+    if (c.sig.length && c.tSig > e.t){ e.v=1; (XREC.tally[e.s] ||= [0,0])[0]++; }
+    else if (c.sig.length){ e.v=-1; }                       // a signal source had it first: not counted
+    else if (now-e.t > XWIN){ e.v=0; (XREC.tally[e.s] ||= [0,0])[1]++; }
+  }
+  for (const [k,e] of Object.entries(XREC.seen)) if (now-e.t > 14*864e5) delete XREC.seen[k];
+  try { localStorage.setItem("wbsf-xrec", JSON.stringify(XREC)); } catch(e) {}
+}
+function viewEmerging(){
+  const nL = XSRC.filter(s=>s.B<=-6).length, nR = XSRC.filter(s=>s.B>=6).length;
+  let h = intro("Emerging signals", `<p>The filter does not recommend consuming the filtered-out sources. It monitors them for you. It reads the headlines of ${XSRC.length} noise and propaganda sources with public feeds (${nL} with a left bias, ${nR} with a right bias), groups them with the signal headlines from the last 72 hours, and flags a story when filtered sources with <b>opposite biases</b> raise it and no signal source carries it yet. Opposite biases agreeing is harder to explain as partisanship, the way two receivers far apart can take bearings on a jammer and fix where it is.</p><p>Each flag is a lead to check, not a fact: both extremes share a distrust of institutions, so their agreement can point to that shared bias. The filter never links to their content. “Check signal sources” searches the signal outlets for the topic instead. When a signal source carries the story, it moves to Multi-outlet stories.</p>`);
+  if (SANDBOXED){ return h + `<div class="warn">This preview blocks live updates, so emerging signals can’t be checked here. Open the dashboard link in a browser.</div>`; }
+  if (!XDATA.at || Date.now()-XDATA.at > 30*6e4){ if (!XBUSY) setTimeout(refreshX, 0); }
+  if (XBUSY && !XDATA.at) return h + `<div class="empty">Checking the filtered sources…</div>`;
+  const cl = emergingClusters();
+  const sigToks = cl.filter(c=>c.sig.length).flatMap(c=>c.sig.map(x=>new Set(toks(x.i.t))));
+  const covered = c => { const w = topicOf(c).slice(0,3).map(x=>/^[A-Z]{2}$/.test(x) ? "_"+x.toLowerCase() : x); return w.length>=2 && sigToks.some(t=>w.filter(x=>t.has(x)).length>=2); };   // a signal headline already shares the topic words
+  const flags = cl.filter(c=>c.opposite && !c.sig.length && !covered(c)).sort((a,b)=>(b.L.length+b.R.length)-(a.L.length+a.R.length)||b.tExt-a.tExt);
+  const later = cl.filter(c=>c.ext.length && c.sig.length && c.tSig > c.tExt && (c.opposite || c.ext.length>=2)).sort((a,b)=>b.tSig-a.tSig);
+  h += `<section class="mode"><div class="mhead"><h2>Flagged: opposite biases agree, no signal source yet</h2><div class="mmeta">${XDATA.at?"Filtered sources checked "+ago(XDATA.at)+(XBUSY?" · updating…":""):""}</div></div>`;
+  h += flags.length ? flags.slice(0,15).map(c=>{ const w = topicOf(c); return `<div class="emerg"><div class="topic">Topic: ${esc(w.join(" · ")||"(unclear)")}</div>
+      <div class="sline">${pill("L","left bias: "+c.L.join(", "))}${pill("R","right bias: "+c.R.join(", "))}<span class="age">first seen ${ago(c.tExt)}</span></div>
+      <div class="chk"><a href="${esc(checkLink(w))}" target="_blank" rel="noopener">Check signal sources ↗</a></div></div>`; }).join("")
+    : `<div class="empty">No story raised by filtered sources with opposite biases is missing from the signal sources right now.</div>`;
+  h += `</section>`;
+  if (later.length) h += `<section class="mode"><div class="mhead"><h2>Raised by filtered sources first, then carried by a signal source</h2><div class="mmeta">These are now confirmed by signal; the links go to the signal source.</div></div>` +
+    later.slice(0,8).map(c=>{ const x = c.sig.slice().sort((a,b)=>(a.i.d||0)-(b.i.d||0))[0];
+      return `<div class="emerg"><div class="sline"><b>${esc(x.s.name.replace(/ \(web\)/,""))}:</b>&nbsp;<a href="${esc(safeUrl(x.i.l))}" target="_blank" rel="noopener">${esc(x.i.t)}</a> <span class="age">${ago(x.i.d)}</span></div>
+      <div class="age" style="white-space:normal">Raised earlier by ${esc([...new Set(c.ext.map(e=>e.s.name))].join(", "))}</div></div>`; }).join("") + `</section>`;
+  const miss = SOURCES.filter(s=>s.cls!=="signal" && !XFEED(s)).map(s=>s.name);
+  h += `<p class="age" style="white-space:normal">Not monitored (no usable public feed): ${esc(miss.join(", "))}. Grouping works on headline words only, so vague show titles are often missed.</p>`;
+  return h;
 }
 function pill(cls, txt){ return `<span class="pill ${cls}">${esc(txt)}</span>`; }
 function srcPills(s){ return pill("snr", sgn(s.snr)+" dB") + pill(s.dir, biasWord(s.dir, Math.round(s.biasPct))); }
@@ -1769,7 +1862,7 @@ function viewAll(){
   const lab = {signal:"✓ signal", noise:"noise", propaganda:"propaganda"};
   const col = c => c==="signal"?"var(--green)":c==="noise"?"var(--orange)":"var(--red)";
   const pc = s => s.cls==="signal" ? s.p_sig : s.cls==="propaganda" ? s.p_prop : Math.max(0,1-s.p_sig-s.p_prop);
-  return intro("All sources, ranked by fused SNR", `<p>Two independent raters, fused. Ad Fontes Media scores reliability 0–64 and bias −42…+42; Media Bias/Fact Check (MBFC) rates factual reporting on a 0–10 scale (0 best) and bias −10…+10. MBFC’s numbers are mapped onto Ad Fontes’ scales by a straight-line fit over the sources both rate, then each source’s two readings are averaged with weights 1/σ² (a parent network’s rating, or a category without a number, counts for less). “Raters disagree” marks a gap more than twice the usual spread, in reliability or in bias. <b>Learned</b> shows how often this browser has seen the source’s headlines picked up by another independent outlet, against what its rating predicts.</p>`) + `
+  return intro("All sources, ranked by fused SNR", `<p>Two independent raters, fused. Ad Fontes Media scores reliability 0–64 and bias −42…+42; Media Bias/Fact Check (MBFC) rates factual reporting on a 0–10 scale (0 best) and bias −10…+10. MBFC’s numbers are mapped onto Ad Fontes’ scales by a straight-line fit over the sources both rate, then each source’s two readings are averaged with weights 1/σ² (a parent network’s rating, or a category without a number, counts for less). “Raters disagree” marks a gap more than twice the usual spread, in reliability or in bias. <b>Learned</b> shows how often this browser has seen the source’s headlines picked up by another independent outlet, against what its rating predicts. For filtered sources it shows how often a story they raised was later carried by a signal source (see Emerging signals).</p>`) + `
   <div class="tw"><table><thead><tr><th>Source</th><th>Class</th><th>Fused SNR</th><th>Bias</th><th>Ad Fontes R, B</th><th>MBFC</th><th>Learned</th><th>What to know</th></tr></thead><tbody>` +
   L.map(s=>{ const l = s.cls==="signal"&&s.feed ? learned(s) : null;
     return `<tr><td><b>${esc(s.name)}${s.est?" *":""}</b><br><span class="age">${s.group}</span></td>
@@ -1777,7 +1870,7 @@ function viewAll(){
     <td>${sgn(s.snr)}<br><span class="age">${sgn(s.snr_lo)} to ${sgn(s.snr_hi)}</span></td><td>${biasWord(s.dir, Math.round(s.biasPct))}${biasSplit(s)?`<br><span style="color:var(--red);font-size:12px">raters disagree on bias</span>`:""}</td>
     <td>${s.est?"—":s.rel_af.toFixed(1)+", "+sgn(s.bias)}${s.disagree?`<br><span style="color:var(--red);font-size:12px">raters disagree on reliability</span>`:""}</td>
     <td>${s.mbfc?esc(s.mbfc.fact)+(s.mbfc.fn!=null?" ("+s.mbfc.fn+")":"")+", "+esc(s.mbfc.bias)+(s.mbfc.via?`<br><span class="age" style="white-space:normal">via ${esc(s.mbfc.via)}</span>`:""):`<span class="age">not rated</span>`}</td>
-    <td>${l ? (l.n ? `${Math.round(l.c)}/${Math.round(l.n)} confirmed<br><span class="age">${sgn(l.dB)} dB</span>` : `<span class="age">no record yet</span>`) : `<span class="age">—</span>`}</td>
+    <td>${l ? (l.n ? `${Math.round(l.c)}/${Math.round(l.n)} confirmed<br><span class="age">${sgn(l.dB)} dB</span>` : `<span class="age">no record yet</span>`) : (s.cls!=="signal" && XFEED(s) ? ((t=>t[0]+t[1] ? `${t[0]} of ${t[0]+t[1]} picked up later<br><span class="age">by a signal source</span>` : `<span class="age">monitored, no record yet</span>`)(XREC.tally[s.name]||[0,0])) : `<span class="age">—</span>`)}</td>
     <td>${esc(s.note)}</td></tr>`; }).join("") + `</tbody></table></div><p class="age" style="padding:8px 2px;white-space:normal">Not rated: <b>Jimmy Kimmel Live!</b> has no published Ad Fontes or Media Bias/Fact Check reliability score, so it can’t be scored. Treat it as entertainment, never a primary source.</p>`;
 }
 function viewMethod(){
@@ -1788,6 +1881,7 @@ function viewMethod(){
   <p><b>3. Three classes, with fixed published boundaries.</b> Signal: fused SNR ≥ 0 dB. Noise: below 0 dB with bias inside ±18. Propaganda: below 0 dB and beyond ±18. Zero dB is even odds; ±18 is Ad Fontes’ own boundary for “Hyper-Partisan” content, which it does not recommend. Neither line was tuned to produce a particular list. Each source’s probability of being in its class is computed from its error bars, treating the two errors as normal and independent: P(propaganda) = P(R &lt; 32) × P(|B| ≥ 18). A value near 50% means the rating could fall either way.</p>
   <p><b>4. Story fusion.</b> Headlines are grouped into stories by shared words, weighted by rarity (tf-idf cosine similarity of at least 0.25, average linkage; short names such as AI, UN and Xi are kept, and roundups are left out). Copy that is nearly word-for-word identical across outlets counts as one observation, because republished wire text is not independent confirmation. A story’s weight of evidence is the sum of its independent outlets’ log-odds, which is how independent observations combine in Bayes’ rule. The assumption of independence is the weak point: outlets often follow one another, so the sum overstates certainty, and a show counts with its parent network’s reporting staff. A story is flagged one-sided when every outlet carrying it sits more than 6 points (Ad Fontes’ “middle” band) to the same side of the signal pool’s average bias, currently a ${POOL<0?"left":"right"} bias of ${Math.abs(POOL).toFixed(1)}.</p>
   <p><b>5. Learning from its own record (this browser only).</b> Each live headline is later scored: confirmed if another independent signal outlet carries the same story within 36 hours, unconfirmed after 36 hours without one. Older records fade with a 30-day half-life. Each source starts from a Beta prior worth ${N0} observations, centred on the confirmation rate its rating predicts. As records accumulate, the posterior shifts that source’s weight in story fusion by up to ±2 dB. It does not change the source’s class, because being picked up by others measures corroboration, not accuracy: an exclusive scoop is unconfirmed at first, and a widely repeated error is confirmed. The record lives only in this browser (localStorage); nothing is sent anywhere.</p>
+  <p><b>6. Emerging signals (monitored for you).</b> The filter also reads the headlines of the noise and propaganda sources that have public feeds, but only when the Emerging signals tab is opened, and it never sends you to them. It groups their headlines with the signal headlines from the last 72 hours. A story is flagged when filtered sources on opposite sides (bias beyond ±6) raise it and no signal source carries it yet. Two receivers far apart can take bearings on a jammer and fix its position; two sources with opposite biases can do something similar for a story. The weak point: the two extremes share a distrust of institutions, which the left-right bias scale does not measure, so their agreement is a lead to check, not a confirmation. This browser also keeps a record of how often each filtered source’s stories are later carried by a signal source. That record never changes a source’s class.</p>
   <p><b>Modes.</b> As a missile seeker changes modes with the scene, the filter sorts headlines into seven subject modes by keyword matching, so some stories land in the wrong mode. Within each mode, up to three headlines from the last 36 hours are shown, one per source: the mode’s primary sources first, then its cross-checks, then other sources at or above the Min SNR setting (default +3 dB), strongest first. A green ✓ shows how many independent outlets carry the same story.</p>
   <p><b>Live updates.</b> Each time the page opens, and whenever you tap Refresh, it pulls the newest headlines from each signal source’s public feed through free relays (rss2json.com, allorigins.win) and search feeds. No AI is involved: headlines appear exactly as each outlet wrote them. If the relays can’t be reached, the last good set is shown with its time.</p>
   <p><b>What this is, and isn’t.</b> The app does not run a Wiener filter on the headlines. A Wiener filter needs the power spectra of signal and noise; here there are only two sets of published ratings and the headlines themselves. What it does is reliability-weighted sensor fusion and a detection test against fixed boundaries, which is the family of methods Wiener’s work founded, applied honestly to the data that exist.</p>
@@ -1802,7 +1896,7 @@ function render(){
   runFusion();
   stamp();
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on", b.dataset.v===VIEW));
-  const v = {signal:viewSignal, stories:viewStories, noise:()=>viewList("noise"), prop:()=>viewList("propaganda"), all:viewAll, method:viewMethod}[VIEW] || viewStories;
+  const v = {signal:viewSignal, emerging:viewEmerging, stories:viewStories, noise:()=>viewList("noise"), prop:()=>viewList("propaganda"), all:viewAll, method:viewMethod}[VIEW] || viewStories;
   $("#main").innerHTML = v();
   document.querySelectorAll(".chips button").forEach(b=>b.onclick=()=>{ MODE=b.dataset.m; render(); });
   document.querySelectorAll(".ctl button").forEach(b=>b.onclick=()=>{ THRESH=+b.dataset.th; try{localStorage.setItem("wbsf-th3",THRESH)}catch(e){} render(); });
