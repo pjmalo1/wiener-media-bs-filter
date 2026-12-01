@@ -58,6 +58,11 @@ ul.h{margin:5px 0 0;padding:0;list-style:none}
 ul.h li{margin:4px 0;padding-left:12px;position:relative}
 ul.h li:before{content:"";position:absolute;left:0;top:.6em;width:5px;height:5px;border-radius:50%;background:var(--teal)}
 .age{color:var(--grey);font-size:12px;white-space:nowrap}
+p.age,div.age{white-space:normal}
+@media (max-width:700px){.age{white-space:normal;overflow-wrap:anywhere}}
+/* never let the page scroll sideways on a phone; the tab bar keeps its own horizontal scroll */
+html{overflow-x:hidden}
+body{overflow-x:clip;max-width:100vw;overscroll-behavior-x:none}
 .empty{color:var(--grey);font-style:italic;padding:12px 14px}
 .nosig b{font-style:normal;color:var(--navy);letter-spacing:.04em;margin-right:4px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
